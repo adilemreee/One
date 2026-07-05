@@ -33,6 +33,7 @@ struct ContentView: View {
         .task {
             await AppNotifications.requestPermissionIfNeeded()
             await AppNotifications.resync(context: context)
+            
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             scheduleResync()
@@ -46,11 +47,12 @@ struct ContentView: View {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             await AppNotifications.resync(context: context)
+            
         }
     }
 }
 
 #Preview {
     ContentView()
-        .modelContainer(for: [Student.self, Lesson.self, Payment.self, Homework.self], inMemory: true)
+        .modelContainer(for: [Student.self, Lesson.self, Payment.self, Homework.self, TopicProgress.self], inMemory: true)
 }

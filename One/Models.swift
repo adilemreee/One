@@ -41,6 +41,42 @@ enum LessonStatus: String, CaseIterable, Codable {
     }
 }
 
+// MARK: - İptal sebebi
+
+enum CancellationReason: String, CaseIterable, Codable {
+    case none
+    case student
+    case teacher
+    case makeup
+
+    var title: String {
+        switch self {
+        case .none: return "Sebep yok"
+        case .student: return "Öğrenci iptal etti"
+        case .teacher: return "Öğretmen iptal etti"
+        case .makeup: return "Telafi edilecek"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .none: return "İptal"
+        case .student: return "Öğrenci iptal"
+        case .teacher: return "Öğretmen iptal"
+        case .makeup: return "Telafi"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .none: return "xmark.circle"
+        case .student: return "person.crop.circle.badge.xmark"
+        case .teacher: return "person.badge.minus"
+        case .makeup: return "arrow.clockwise.circle"
+        }
+    }
+}
+
 // MARK: - Ödeme yöntemi
 
 enum PaymentMethod: String, CaseIterable, Codable {
@@ -88,6 +124,8 @@ final class Student {
     var payments: [Payment]? = []
     @Relationship(deleteRule: .cascade, inverse: \Homework.student)
     var homeworks: [Homework]? = []
+    @Relationship(deleteRule: .cascade, inverse: \TopicProgress.student)
+    var topicProgress: [TopicProgress]? = []
 
     init(name: String,
          subject: String = "",
@@ -126,6 +164,7 @@ final class Student {
     var allLessons: [Lesson] { lessons ?? [] }
     var allPayments: [Payment] { payments ?? [] }
     var allHomeworks: [Homework] { homeworks ?? [] }
+    var allTopicProgress: [TopicProgress] { topicProgress ?? [] }
 
     var completedLessons: [Lesson] {
         allLessons.filter { $0.status == .completed }
@@ -136,7 +175,7 @@ final class Student {
         completedLessons.reduce(0) { $0 + $1.duration }
     }
 
-    /// İşlenen derslerden hak edilen toplam ücret
+    /// İşlenen derslerin toplam ders tutarı
     var totalEarned: Double {
         completedLessons.reduce(0) { $0 + $1.fee }
     }
@@ -159,6 +198,7 @@ final class Lesson {
     /// Dakika cinsinden süre
     var duration: Int = 60
     var statusRaw: String = LessonStatus.planned.rawValue
+    var cancellationReasonRaw: String = CancellationReason.none.rawValue
     var topic: String = ""
     var note: String = ""
     /// Saatlik ücret yerine derse özel sabit ücret
@@ -169,6 +209,7 @@ final class Lesson {
          date: Date,
          duration: Int = 60,
          status: LessonStatus = .planned,
+         cancellationReason: CancellationReason = .none,
          topic: String = "",
          note: String = "",
          feeOverride: Double? = nil) {
@@ -176,6 +217,7 @@ final class Lesson {
         self.date = date
         self.duration = duration
         self.statusRaw = status.rawValue
+        self.cancellationReasonRaw = cancellationReason.rawValue
         self.topic = topic
         self.note = note
         self.feeOverride = feeOverride
@@ -183,7 +225,17 @@ final class Lesson {
 
     var status: LessonStatus {
         get { LessonStatus(rawValue: statusRaw) ?? .planned }
-        set { statusRaw = newValue.rawValue }
+        set {
+            statusRaw = newValue.rawValue
+            if newValue != .cancelled {
+                cancellationReasonRaw = CancellationReason.none.rawValue
+            }
+        }
+    }
+
+    var cancellationReason: CancellationReason {
+        get { CancellationReason(rawValue: cancellationReasonRaw) ?? .none }
+        set { cancellationReasonRaw = newValue.rawValue }
     }
 
     var endDate: Date {
@@ -255,5 +307,31 @@ final class Homework {
     /// Teslim tarihi geçti ve hâlâ yapılmadı
     var isLate: Bool {
         !isDone && dueDate < Date().startOfDay
+    }
+}
+
+// MARK: - Konu ilerleme
+
+@Model
+final class TopicProgress {
+    var title: String = ""
+    var detail: String = ""
+    var isDone: Bool = false
+    var createdAt: Date = Date()
+    var completedAt: Date? = nil
+    var student: Student? = nil
+
+    init(student: Student? = nil,
+         title: String,
+         detail: String = "",
+         isDone: Bool = false,
+         createdAt: Date = Date(),
+         completedAt: Date? = nil) {
+        self.student = student
+        self.title = title
+        self.detail = detail
+        self.isDone = isDone
+        self.createdAt = createdAt
+        self.completedAt = completedAt
     }
 }

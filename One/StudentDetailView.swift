@@ -7,16 +7,19 @@
 
 import SwiftUI
 import SwiftData
+import UIKit
 
 struct StudentDetailView: View {
     @Bindable var student: Student
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
 
     private enum DetailTab: String, CaseIterable {
         case lessons = "Dersler"
         case payments = "Ödemeler"
         case homework = "Ödevler"
+        case progress = "İlerleme"
         case info = "Bilgi"
     }
 
@@ -25,7 +28,12 @@ struct StudentDetailView: View {
     @State private var showLessonForm = false
     @State private var showPaymentForm = false
     @State private var showHomeworkForm = false
+    @State private var showSummary = false
+    @State private var showReminder = false
+    @State private var showTopicForm = false
     @State private var editingLesson: Lesson?
+    @State private var editingTopic: TopicProgress?
+    @State private var cancellationTarget: Lesson?
     @State private var confirmDelete = false
 
     var body: some View {
@@ -34,6 +42,7 @@ struct StudentDetailView: View {
                 header
                 statsRow
                 balanceBanner
+                quickActions
                 Picker("Bölüm", selection: $tab) {
                     ForEach(DetailTab.allCases, id: \.self) { t in
                         Text(t.rawValue).tag(t)
@@ -45,6 +54,7 @@ struct StudentDetailView: View {
                 case .lessons: lessonsTab
                 case .payments: paymentsTab
                 case .homework: homeworkTab
+                case .progress: progressTab
                 case .info: infoTab
                 }
             }
@@ -60,7 +70,16 @@ struct StudentDetailView: View {
                     Button { showLessonForm = true } label: { Label("Ders Ekle", systemImage: "calendar.badge.plus") }
                     Button { showPaymentForm = true } label: { Label("Ödeme Al", systemImage: "turkishlirasign.circle") }
                     Button { showHomeworkForm = true } label: { Label("Ödev Ver", systemImage: "book") }
+                    Button { showTopicForm = true } label: { Label("Konu Ekle", systemImage: "list.bullet.clipboard") }
                     Divider()
+                    Button {
+                        student.isArchived.toggle()
+                        try? context.save()
+                        if student.isArchived { dismiss() }
+                    } label: {
+                        Label(student.isArchived ? "Aktife Al" : "Arşivle",
+                              systemImage: student.isArchived ? "arrow.uturn.backward" : "archivebox")
+                    }
                     Button { showEdit = true } label: { Label("Düzenle", systemImage: "pencil") }
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Öğrenciyi Sil", systemImage: "trash") }
                 } label: {
@@ -81,8 +100,25 @@ struct StudentDetailView: View {
         .sheet(isPresented: $showLessonForm) { LessonFormView(defaultStudent: student) }
         .sheet(isPresented: $showPaymentForm) { PaymentFormView(student: student) }
         .sheet(isPresented: $showHomeworkForm) { HomeworkFormView(defaultStudent: student) }
+        .sheet(isPresented: $showSummary) { StudentSummarySheet(student: student) }
+        .sheet(isPresented: $showReminder) { PaymentReminderSheet(student: student) }
+        .sheet(isPresented: $showTopicForm) { TopicProgressFormView(student: student) }
         .sheet(item: $editingLesson) { lesson in
             LessonFormView(lesson: lesson)
+        }
+        .sheet(item: $editingTopic) { topic in
+            TopicProgressFormView(student: student, topic: topic)
+        }
+        .confirmationDialog("İptal sebebi seç",
+                            isPresented: Binding(
+                                get: { cancellationTarget != nil },
+                                set: { if !$0 { cancellationTarget = nil } }
+                            ),
+                            titleVisibility: .visible) {
+            Button(CancellationReason.student.title) { cancelTargetLesson(.student) }
+            Button(CancellationReason.teacher.title) { cancelTargetLesson(.teacher) }
+            Button(CancellationReason.makeup.title) { cancelTargetLesson(.makeup) }
+            Button("Vazgeç", role: .cancel) { cancellationTarget = nil }
         }
     }
 
@@ -116,7 +152,7 @@ struct StudentDetailView: View {
         HStack(spacing: 12) {
             miniStat(value: "\(student.completedLessons.count)", label: "İşlenen Ders")
             miniStat(value: Fmt.hours(student.totalMinutes), label: "Toplam Süre")
-            miniStat(value: Fmt.money(student.totalEarned), label: "Hak Edilen")
+            miniStat(value: Fmt.money(student.totalEarned), label: "Ders Tutarı")
         }
     }
 
@@ -146,32 +182,86 @@ struct StudentDetailView: View {
                     Text("Bekleyen ödeme: \(Fmt.money(student.balance))")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
-                    Text("\(Fmt.money(student.totalPaid)) ödendi / \(Fmt.money(student.totalEarned)) hak edildi")
+                    Text("\(Fmt.money(student.totalPaid)) ödendi / \(Fmt.money(student.totalEarned)) ders tutarı")
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.85))
                 }
                 Spacer()
-                Button("Ödeme Al") { showPaymentForm = true }
-                    .font(.caption.weight(.bold))
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                    .tint(.white.opacity(0.22))
+                VStack(spacing: 6) {
+                    Button("Ödeme Al") { showPaymentForm = true }
+                        .font(.caption.weight(.bold))
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(.white.opacity(0.22))
+                    Button("Hatırlat") { showReminder = true }
+                        .font(.caption.weight(.bold))
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(.white)
+                }
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.red))
         } else {
             HStack {
-                Image(systemName: "checkmark.seal.fill")
-                    .foregroundStyle(Theme.green)
-                Text(student.balance < -0.5
-                     ? "Avans var: \(Fmt.money(-student.balance))"
-                     : "Tüm ödemeler alındı")
+                Image(systemName: balanceZeroIcon)
+                    .foregroundStyle(balanceZeroTint)
+                Text(balanceZeroText)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.ink)
                 Spacer()
             }
             .card(14)
+        }
+    }
+
+    private var balanceZeroText: String {
+        if student.balance < -0.5 {
+            return "Avans var: \(Fmt.money(-student.balance))"
+        }
+        if student.totalEarned <= 0.5 && student.totalPaid <= 0.5 {
+            let planned = student.allLessons.filter { $0.status == .planned }.count
+            if planned > 0 {
+                return "\(planned) planlı ders var, henüz ödeme beklenmiyor"
+            }
+            return "Henüz işlenen ders veya ödeme kaydı yok"
+        }
+        return "Tüm ödemeler alındı"
+    }
+
+    private var balanceZeroIcon: String {
+        if student.balance < -0.5 { return "arrow.down.circle.fill" }
+        if student.totalEarned <= 0.5 && student.totalPaid <= 0.5 { return "calendar.badge.clock" }
+        return "checkmark.seal.fill"
+    }
+
+    private var balanceZeroTint: Color {
+        if student.balance < -0.5 { return Theme.blue }
+        if student.totalEarned <= 0.5 && student.totalPaid <= 0.5 { return Theme.amber }
+        return Theme.green
+    }
+
+    // MARK: - Hızlı aksiyonlar
+
+    private var quickActions: some View {
+        let phone = StudentSharing.bestContactPhone(for: student)
+        let hasPhone = !StudentSharing.cleanPhone(phone).isEmpty
+        return HStack(spacing: 10) {
+            ContactActionButton(icon: "phone.fill", title: "Ara", tint: Theme.green, isDisabled: !hasPhone) {
+                if let url = StudentSharing.dialURL(for: phone) { openURL(url) }
+            }
+            ContactActionButton(icon: "message.fill", title: "SMS", tint: Theme.blue, isDisabled: !hasPhone) {
+                if let url = StudentSharing.smsURL(for: phone) { openURL(url) }
+            }
+            ContactActionButton(icon: "bubble.left.and.bubble.right.fill", title: "WhatsApp", tint: Theme.board, isDisabled: !hasPhone) {
+                let text = "Merhaba, \(student.name) için ders durumunu paylaşmak istiyorum."
+                if let url = StudentSharing.whatsappURL(for: phone, text: text) { openURL(url) }
+            }
+            ContactActionButton(icon: "square.and.arrow.up.fill", title: "Özet", tint: Theme.amber) {
+                showSummary = true
+            }
         }
     }
 
@@ -190,12 +280,33 @@ struct StudentDetailView: View {
                             ForEach(LessonStatus.allCases, id: \.self) { status in
                                 if status != lesson.status {
                                     Button {
-                                        lesson.status = status
-                                        try? context.save()
+                                        if status == .cancelled {
+                                            cancellationTarget = lesson
+                                        } else {
+                                            lesson.status = status
+                                            lesson.cancellationReason = .none
+                                            try? context.save()
+                                        }
                                     } label: {
                                         Label(status.title, systemImage: status.icon)
                                     }
                                 }
+                            }
+                            Divider()
+                            Button {
+                                LessonActions.copyNextWeek(lesson, in: context)
+                            } label: {
+                                Label("Haftaya Aynı Ders", systemImage: "calendar.badge.plus")
+                            }
+                            Button {
+                                showLessonForm = true
+                            } label: {
+                                Label("Aynı Öğrenciye Yeni Ders", systemImage: "person.crop.circle.badge.plus")
+                            }
+                            Button {
+                                LessonActions.copyFourWeeks(lesson, in: context)
+                            } label: {
+                                Label("4 Hafta Tekrar Oluştur", systemImage: "repeat")
                             }
                             Divider()
                             Button(role: .destructive) {
@@ -208,6 +319,13 @@ struct StudentDetailView: View {
                 }
             }
         }
+    }
+
+    private func cancelTargetLesson(_ reason: CancellationReason) {
+        cancellationTarget?.status = .cancelled
+        cancellationTarget?.cancellationReason = reason
+        try? context.save()
+        cancellationTarget = nil
     }
 
     private var sortedLessons: [Lesson] {
@@ -289,6 +407,92 @@ struct StudentDetailView: View {
         student.allHomeworks.sorted { $0.dueDate > $1.dueDate }
     }
 
+    // MARK: - Konu ilerleme sekmesi
+
+    private var progressTab: some View {
+        VStack(spacing: 12) {
+            progressOverview
+            if sortedTopics.isEmpty {
+                EmptyStateView(icon: "list.bullet.clipboard", title: "Konu takibi yok",
+                               message: "Sağ üst menüden öğrencinin konu listesini ekleyebilirsin.")
+            } else {
+                ForEach(sortedTopics) { topic in
+                    HStack(spacing: 12) {
+                        Button {
+                            topic.isDone.toggle()
+                            topic.completedAt = topic.isDone ? Date() : nil
+                            try? context.save()
+                        } label: {
+                            Image(systemName: topic.isDone ? "checkmark.circle.fill" : "circle")
+                                .font(.title3)
+                                .foregroundStyle(topic.isDone ? Theme.green : Theme.inkSoft)
+                        }
+                        .buttonStyle(.plain)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(topic.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.ink)
+                                .strikethrough(topic.isDone)
+                            if !topic.detail.isEmpty {
+                                Text(topic.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.inkSoft)
+                                    .lineLimit(2)
+                            }
+                        }
+                        Spacer()
+                        if topic.isDone {
+                            Chip(text: "Bitti", tint: Theme.green)
+                        }
+                    }
+                    .card(12)
+                    .onTapGesture { editingTopic = topic }
+                    .contextMenu {
+                        Button { editingTopic = topic } label: { Label("Düzenle", systemImage: "pencil") }
+                        Button(role: .destructive) {
+                            context.delete(topic)
+                            try? context.save()
+                        } label: {
+                            Label("Sil", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var progressOverview: some View {
+        let total = student.allTopicProgress.count
+        let done = student.allTopicProgress.filter(\.isDone).count
+        let ratio = total == 0 ? 0 : Double(done) / Double(total)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Konu ilerleme", systemImage: "target")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.ink)
+                Spacer()
+                Text(total == 0 ? "Başlamadı" : "%\(Int((ratio * 100).rounded()))")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.board)
+            }
+            ProgressView(value: ratio)
+                .tint(ratio >= 0.8 ? Theme.green : (ratio >= 0.45 ? Theme.amber : Theme.blue))
+            Text(total == 0 ? "Konu listesi eklendiğinde öğrencinin ilerlemesi burada görünür."
+                 : "\(done) konu tamamlandı, \(max(total - done, 0)) konu bekliyor.")
+                .font(.caption)
+                .foregroundStyle(Theme.inkSoft)
+        }
+        .card(14)
+    }
+
+    private var sortedTopics: [TopicProgress] {
+        student.allTopicProgress.sorted {
+            if $0.isDone != $1.isDone { return !$0.isDone }
+            return $0.createdAt < $1.createdAt
+        }
+    }
+
     // MARK: - Bilgi sekmesi
 
     private var infoTab: some View {
@@ -327,6 +531,269 @@ struct StudentDetailView: View {
                 .foregroundStyle(Theme.ink)
         }
         .card(14)
+    }
+}
+
+// MARK: - Profil hızlı aksiyon butonu
+
+struct ContactActionButton: View {
+    let icon: String
+    let title: String
+    let tint: Color
+    var isDisabled = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(isDisabled ? Theme.inkSoft : tint)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill((isDisabled ? Theme.inkSoft : tint).opacity(0.12)))
+                Text(title)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(isDisabled ? Theme.inkSoft : Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.55 : 1)
+    }
+}
+
+// MARK: - Öğrenci özeti
+
+struct StudentSummarySheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    let student: Student
+
+    @State private var period: StudentSummaryPeriod = .week
+    @State private var copied = false
+
+    private var text: String {
+        StudentSharing.summary(for: student, period: period)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    Picker("Dönem", selection: $period) {
+                        ForEach(StudentSummaryPeriod.allCases) { p in
+                            Text(p.title).tag(p)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Text(text)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .card(14)
+
+                    HStack(spacing: 10) {
+                        Button {
+                            UIPasteboard.general.string = text
+                            copied = true
+                        } label: {
+                            Label(copied ? "Kopyalandı" : "Kopyala", systemImage: copied ? "checkmark" : "doc.on.doc")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(Theme.board)
+
+                        ShareLink(item: text) {
+                            Label("Paylaş", systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.board)
+                    }
+
+                    Button {
+                        let phone = StudentSharing.bestContactPhone(for: student)
+                        if let url = StudentSharing.whatsappURL(for: phone, text: text) {
+                            openURL(url)
+                        }
+                    } label: {
+                        Label("WhatsApp'ta Aç", systemImage: "bubble.left.and.bubble.right.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.green)
+                    .disabled(StudentSharing.cleanPhone(StudentSharing.bestContactPhone(for: student)).isEmpty)
+                }
+                .padding(16)
+                .padding(.bottom, 12)
+            }
+            .background(Theme.paper.ignoresSafeArea())
+            .navigationTitle("Paylaşılabilir Özet")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Tamam") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Ödeme hatırlatma
+
+struct PaymentReminderSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    let student: Student
+
+    @State private var copied = false
+
+    private var text: String {
+        StudentSharing.paymentReminder(for: student)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Chalkboard {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(student.name)
+                            .font(.title3.weight(.bold))
+                            .fontDesign(.serif)
+                            .foregroundStyle(.white)
+                        Text("Bekleyen ödeme: \(StudentSharing.balanceText(for: student))")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.82))
+                    }
+                }
+
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .card(14)
+
+                HStack(spacing: 10) {
+                    Button {
+                        UIPasteboard.general.string = text
+                        copied = true
+                    } label: {
+                        Label(copied ? "Kopyalandı" : "Kopyala", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Theme.board)
+
+                    Button {
+                        let phone = StudentSharing.bestContactPhone(for: student)
+                        if let url = StudentSharing.whatsappURL(for: phone, text: text) {
+                            openURL(url)
+                        }
+                    } label: {
+                        Label("WhatsApp", systemImage: "bubble.left.and.bubble.right.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.green)
+                    .disabled(StudentSharing.cleanPhone(StudentSharing.bestContactPhone(for: student)).isEmpty)
+                }
+
+                Spacer()
+            }
+            .padding(16)
+            .background(Theme.paper.ignoresSafeArea())
+            .navigationTitle("Ödeme Hatırlat")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Tamam") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Konu ilerleme formu
+
+struct TopicProgressFormView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    let student: Student
+    var topic: TopicProgress? = nil
+
+    @State private var title: String
+    @State private var detail: String
+    @State private var isDone: Bool
+
+    init(student: Student, topic: TopicProgress? = nil) {
+        self.student = student
+        self.topic = topic
+        _title = State(initialValue: topic?.title ?? "")
+        _detail = State(initialValue: topic?.detail ?? "")
+        _isDone = State(initialValue: topic?.isDone ?? false)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Konu") {
+                    TextField("Konu başlığı (ör. Türev kuralları)", text: $title)
+                    TextField("Not / kazanım", text: $detail, axis: .vertical)
+                        .lineLimit(2...5)
+                    Toggle("Tamamlandı", isOn: $isDone)
+                }
+
+                if let topic {
+                    Section {
+                        Button("Konuyu Sil", role: .destructive) {
+                            context.delete(topic)
+                            try? context.save()
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.paper)
+            .navigationTitle(topic == nil ? "Yeni Konu" : "Konuyu Düzenle")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Vazgeç") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Kaydet") { save() }
+                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        if let topic {
+            topic.title = title
+            topic.detail = detail
+            topic.isDone = isDone
+            topic.completedAt = isDone ? (topic.completedAt ?? Date()) : nil
+        } else {
+            let new = TopicProgress(title: title,
+                                    detail: detail,
+                                    isDone: isDone,
+                                    completedAt: isDone ? Date() : nil)
+            context.insert(new)
+            new.student = student
+        }
+        try? context.save()
+        dismiss()
     }
 }
 

@@ -12,9 +12,14 @@ struct ScheduleView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \Lesson.date) private var lessons: [Lesson]
 
-    @State private var selectedDate = Date()
+    @State private var selectedDate: Date
     @State private var showForm = false
     @State private var editingLesson: Lesson?
+    @State private var showMonthCalendar = false
+
+    init(initialDate: Date = Date()) {
+        _selectedDate = State(initialValue: initialDate)
+    }
 
     private var weekStart: Date { selectedDate.startOfWeek }
     private var weekDays: [Date] { (0..<7).map { weekStart.adding(days: $0) } }
@@ -78,6 +83,11 @@ struct ScheduleView: View {
             .sheet(item: $editingLesson) { lesson in
                 LessonFormView(lesson: lesson)
             }
+            .sheet(isPresented: $showMonthCalendar) {
+                MonthCalendarView(selectedDate: $selectedDate, lessons: lessons)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
         }
     }
 
@@ -92,10 +102,22 @@ struct ScheduleView: View {
                     .font(.subheadline.weight(.bold))
             }
             Spacer()
-            Text("\(Fmt.dayMonthShort.string(from: weekStart)) – \(Fmt.dayMonthShort.string(from: weekStart.adding(days: 6)))")
-                .font(.headline)
-                .fontDesign(.serif)
-                .foregroundStyle(Theme.ink)
+            HStack(spacing: 8) {
+                Text("\(Fmt.dayMonthShort.string(from: weekStart)) – \(Fmt.dayMonthShort.string(from: weekStart.adding(days: 6)))")
+                    .font(.headline)
+                    .fontDesign(.serif)
+                    .foregroundStyle(Theme.ink)
+                Button {
+                    showMonthCalendar = true
+                } label: {
+                    Image(systemName: "calendar")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Theme.board)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Theme.board.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
+            }
             Spacer()
             Button {
                 withAnimation { selectedDate = selectedDate.adding(days: 7) }
@@ -207,6 +229,8 @@ struct ScheduleLessonCard: View {
     @Environment(\.modelContext) private var context
     let lesson: Lesson
     var onEdit: () -> Void
+    @State private var showSameStudentForm = false
+    @State private var showCancellationReasons = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -232,6 +256,12 @@ struct ScheduleLessonCard: View {
                 HStack(spacing: 6) {
                     if let subject = lesson.student?.subject, !subject.isEmpty {
                         Chip(text: subject, tint: lesson.student?.color ?? Theme.inkSoft)
+                    }
+                    if lesson.status == .cancelled && lesson.cancellationReason != .none {
+                        Text(lesson.cancellationReason.shortTitle)
+                            .font(.caption)
+                            .foregroundStyle(Theme.red)
+                            .lineLimit(1)
                     }
                     if !lesson.topic.isEmpty {
                         Text(lesson.topic)
@@ -270,14 +300,35 @@ struct ScheduleLessonCard: View {
             ForEach(LessonStatus.allCases, id: \.self) { status in
                 if status != lesson.status {
                     Button {
-                        lesson.status = status
-                        try? context.save()
+                        if status == .cancelled {
+                            showCancellationReasons = true
+                        } else {
+                            lesson.status = status
+                            lesson.cancellationReason = .none
+                            try? context.save()
+                        }
                     } label: {
                         Label(status.title, systemImage: status.icon)
                     }
                 }
             }
             Button { onEdit() } label: { Label("Düzenle", systemImage: "pencil") }
+            Divider()
+            Button {
+                LessonActions.copyNextWeek(lesson, in: context)
+            } label: {
+                Label("Haftaya Aynı Ders", systemImage: "calendar.badge.plus")
+            }
+            Button {
+                showSameStudentForm = true
+            } label: {
+                Label("Aynı Öğrenciye Yeni Ders", systemImage: "person.crop.circle.badge.plus")
+            }
+            Button {
+                LessonActions.copyFourWeeks(lesson, in: context)
+            } label: {
+                Label("4 Hafta Tekrar Oluştur", systemImage: "repeat")
+            }
             Divider()
             Button(role: .destructive) {
                 context.delete(lesson)
@@ -286,6 +337,203 @@ struct ScheduleLessonCard: View {
                 Label("Sil", systemImage: "trash")
             }
         }
+        .sheet(isPresented: $showSameStudentForm) {
+            LessonFormView(defaultStudent: lesson.student, defaultDate: lesson.date.adding(days: 7))
+        }
+        .confirmationDialog("İptal sebebi seç", isPresented: $showCancellationReasons, titleVisibility: .visible) {
+            Button(CancellationReason.student.title) { cancelLesson(.student) }
+            Button(CancellationReason.teacher.title) { cancelLesson(.teacher) }
+            Button(CancellationReason.makeup.title) { cancelLesson(.makeup) }
+            Button("Vazgeç", role: .cancel) {}
+        }
+    }
+
+    private func cancelLesson(_ reason: CancellationReason) {
+        lesson.status = .cancelled
+        lesson.cancellationReason = reason
+        try? context.save()
+    }
+}
+
+// MARK: - Aylık takvim görünümü
+
+struct MonthCalendarView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var selectedDate: Date
+    let lessons: [Lesson]
+
+    @State private var visibleMonth: Date
+
+    init(selectedDate: Binding<Date>, lessons: [Lesson]) {
+        _selectedDate = selectedDate
+        self.lessons = lessons
+        _visibleMonth = State(initialValue: selectedDate.wrappedValue.startOfMonth)
+    }
+
+    private var monthDays: [Date] {
+        let weekday = Calendar.tr.component(.weekday, from: visibleMonth)
+        let leading = (weekday - Calendar.tr.firstWeekday + 7) % 7
+        let gridStart = visibleMonth.adding(days: -leading)
+        return (0..<42).map { gridStart.adding(days: $0) }
+    }
+
+    private var selectedDayLessons: [Lesson] {
+        lessons
+            .filter { $0.date.isSameDay(as: selectedDate) }
+            .sorted { $0.date < $1.date }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 18) {
+                    monthHeader
+                    weekdayHeader
+                    calendarGrid
+                    selectedDaySection
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
+            }
+            .background(Theme.paper.ignoresSafeArea())
+            .navigationTitle("Aylık Takvim")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Güne Git") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private var monthHeader: some View {
+        Chalkboard {
+            HStack(spacing: 14) {
+                Button {
+                    withAnimation(.snappy) { visibleMonth = visibleMonth.adding(months: -1) }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(.white.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(Fmt.monthYear.string(from: visibleMonth).capitalized(with: Locale(identifier: "tr_TR")))
+                        .font(.title3.weight(.bold))
+                        .fontDesign(.serif)
+                        .foregroundStyle(.white)
+                    Text(monthSummary)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+
+                Spacer()
+
+                Button {
+                    withAnimation(.snappy) { visibleMonth = visibleMonth.adding(months: 1) }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(.white.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private var weekdayHeader: some View {
+        HStack(spacing: 6) {
+            ForEach(["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"], id: \.self) { day in
+                Text(day)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Theme.inkSoft)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var calendarGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 7) {
+            ForEach(monthDays, id: \.self) { day in
+                monthDayCell(day)
+            }
+        }
+    }
+
+    private func monthDayCell(_ day: Date) -> some View {
+        let isSelected = day.isSameDay(as: selectedDate)
+        let isCurrentMonth = day.startOfMonth == visibleMonth
+        let dayLessons = lessons.filter { $0.date.isSameDay(as: day) && $0.status != .cancelled }
+        return Button {
+            withAnimation(.snappy) { selectedDate = day }
+        } label: {
+            VStack(spacing: 5) {
+                Text("\(Calendar.tr.component(.day, from: day))")
+                    .font(.subheadline.weight(.bold))
+                    .fontDesign(.serif)
+                    .foregroundStyle(isSelected ? .white : (isCurrentMonth ? Theme.ink : Theme.inkSoft.opacity(0.45)))
+                HStack(spacing: 2) {
+                    ForEach(Array(dayLessons.prefix(3).enumerated()), id: \.offset) { _, lesson in
+                        Circle()
+                            .fill(isSelected ? .white : (lesson.student?.color ?? Theme.board))
+                            .frame(width: 4, height: 4)
+                    }
+                }
+                .frame(height: 5)
+                if dayLessons.count > 3 {
+                    Text("+\(dayLessons.count - 3)")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(isSelected ? .white.opacity(0.85) : Theme.inkSoft)
+                        .frame(height: 8)
+                } else {
+                    Color.clear.frame(height: 8)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? Theme.board : Color.white.opacity(isCurrentMonth ? 1 : 0.48))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(day.isToday && !isSelected ? Theme.amber : Theme.line,
+                            lineWidth: day.isToday && !isSelected ? 1.6 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var selectedDaySection: some View {
+        VStack(spacing: 10) {
+            HStack {
+                SectionHeader(title: "\(Fmt.dayMonth.string(from: selectedDate))", systemImage: "calendar")
+                if selectedDate.isToday {
+                    Chip(text: "Bugün", tint: Theme.amber, filled: true)
+                }
+            }
+            if selectedDayLessons.isEmpty {
+                EmptyStateView(icon: "moon.zzz", title: "Bu gün ders yok")
+            } else {
+                ForEach(selectedDayLessons) { lesson in
+                    LessonRow(lesson: lesson)
+                }
+            }
+        }
+    }
+
+    private var monthSummary: String {
+        let next = visibleMonth.adding(months: 1)
+        let monthLessons = lessons.filter {
+            $0.date >= visibleMonth && $0.date < next && $0.status != .cancelled
+        }
+        let minutes = monthLessons.reduce(0) { $0 + $1.duration }
+        return "\(monthLessons.count) ders • \(Fmt.hours(minutes))"
     }
 }
 
@@ -295,6 +543,7 @@ struct LessonFormView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
     @Query(sort: \Student.name) private var students: [Student]
+    @Query(sort: \Lesson.date) private var allLessons: [Lesson]
 
     var lesson: Lesson? = nil
     var defaultStudent: Student? = nil
@@ -309,7 +558,9 @@ struct LessonFormView: View {
     @State private var note: String
     @State private var useCustomFee: Bool
     @State private var customFee: Double
+    @State private var cancellationReason: CancellationReason
     @State private var repeatWeeks: Int = 0
+    @State private var showConflictAlert = false
 
     init(lesson: Lesson? = nil, defaultStudent: Student? = nil, defaultDate: Date = Date()) {
         self.lesson = lesson
@@ -335,6 +586,8 @@ struct LessonFormView: View {
         _note = State(initialValue: lesson?.note ?? "")
         _useCustomFee = State(initialValue: lesson?.feeOverride != nil)
         _customFee = State(initialValue: lesson?.feeOverride ?? 0)
+        let initialReason = lesson?.cancellationReason ?? .student
+        _cancellationReason = State(initialValue: initialReason == .none ? .student : initialReason)
     }
 
     private var selectedStudent: Student? {
@@ -366,12 +619,22 @@ struct LessonFormView: View {
                             Text("\(d) dk").tag(d)
                         }
                     }
+                    if !conflictingLessons.isEmpty {
+                        conflictNotice
+                    }
                     Picker("Durum", selection: $status) {
                         ForEach(LessonStatus.allCases, id: \.self) { s in
                             Text(s.title).tag(s)
                         }
                     }
                     .pickerStyle(.segmented)
+                    if status == .cancelled {
+                        Picker("İptal sebebi", selection: $cancellationReason) {
+                            ForEach(CancellationReason.allCases.filter { $0 != .none }, id: \.self) { reason in
+                                Text(reason.title).tag(reason)
+                            }
+                        }
+                    }
                 }
 
                 Section("İçerik") {
@@ -424,10 +687,69 @@ struct LessonFormView: View {
                     Button("Vazgeç") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Kaydet") { save() }
+                    Button("Kaydet") { attemptSave() }
                         .disabled(studentID == nil)
                 }
             }
+            .alert("Ders çakışması var", isPresented: $showConflictAlert) {
+                Button("Yine de Kaydet", role: .destructive) { save() }
+                Button("Düzenle", role: .cancel) {}
+            } message: {
+                Text(conflictAlertText)
+            }
+        }
+    }
+
+    private var conflictNotice: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Bu saat dolu görünüyor", systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.red)
+            Text(conflictAlertText)
+                .font(.caption)
+                .foregroundStyle(Theme.inkSoft)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var proposedSlots: [(start: Date, end: Date)] {
+        let cal = Calendar.tr
+        var comps = cal.dateComponents([.year, .month, .day], from: day)
+        let t = cal.dateComponents([.hour, .minute], from: time)
+        comps.hour = t.hour
+        comps.minute = t.minute
+        let start = cal.date(from: comps) ?? day
+        let count = lesson == nil ? repeatWeeks : 0
+        return (0...count).map { offset in
+            let slotStart = start.adding(days: 7 * offset)
+            return (slotStart, slotStart.addingTimeInterval(Double(duration) * 60))
+        }
+    }
+
+    private var conflictingLessons: [Lesson] {
+        guard status != .cancelled else { return [] }
+        return allLessons.filter { candidate in
+            guard candidate.status != .cancelled else { return false }
+            if let lesson, candidate.persistentModelID == lesson.persistentModelID { return false }
+            return proposedSlots.contains { slot in
+                slot.start < candidate.endDate && candidate.date < slot.end
+            }
+        }
+    }
+
+    private var conflictAlertText: String {
+        conflictingLessons.prefix(3).map { lesson in
+            let name = lesson.student?.name ?? "Öğrenci"
+            return "\(Fmt.dayMonthShort.string(from: lesson.date)) \(Fmt.time.string(from: lesson.date)) - \(name)"
+        }
+        .joined(separator: "\n")
+    }
+
+    private func attemptSave() {
+        if conflictingLessons.isEmpty {
+            save()
+        } else {
+            showConflictAlert = true
         }
     }
 
@@ -446,6 +768,7 @@ struct LessonFormView: View {
             lesson.date = start
             lesson.duration = duration
             lesson.status = status
+            lesson.cancellationReason = status == .cancelled ? cancellationReason : .none
             lesson.topic = topic
             lesson.note = note
             lesson.feeOverride = fee
@@ -455,6 +778,7 @@ struct LessonFormView: View {
                 let new = Lesson(date: lessonDate,
                                  duration: duration,
                                  status: i == 0 ? status : .planned,
+                                 cancellationReason: i == 0 && status == .cancelled ? cancellationReason : .none,
                                  topic: i == 0 ? topic : "",
                                  note: i == 0 ? note : "",
                                  feeOverride: fee)

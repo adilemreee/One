@@ -13,11 +13,31 @@ struct DashboardView: View {
     @Query(sort: \Lesson.date) private var lessons: [Lesson]
     @Query(sort: \Student.name) private var students: [Student]
     @Query(sort: \Homework.dueDate) private var homeworks: [Homework]
+    @Query(sort: \Payment.date) private var payments: [Payment]
+    @AppStorage("teacherName") private var teacherName = ""
 
     @State private var payingStudent: Student?
     @State private var showResetConfirm = false
     @State private var showSettings = false
     @State private var showStudentForm = false
+    @State private var showQuickLesson = false
+    @State private var newLessonForStudentFrom: Lesson?
+    @State private var cancellationTarget: Lesson?
+
+    private struct UpcomingDayGroup: Identifiable {
+        let date: Date
+        let lessons: [Lesson]
+
+        var id: Date { date.startOfDay }
+
+        var minutes: Int {
+            lessons.reduce(0) { $0 + $1.duration }
+        }
+
+        var expected: Double {
+            lessons.reduce(0.0) { $0 + $1.fee }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -27,6 +47,7 @@ struct DashboardView: View {
                         welcomeContent
                     } else {
                         headerBoard
+                        quickLessonButton
                         statsGrid
                         todaySection
                         upcomingSection
@@ -79,6 +100,23 @@ struct DashboardView: View {
             .sheet(isPresented: $showStudentForm) {
                 StudentFormView()
             }
+            .sheet(isPresented: $showQuickLesson) {
+                QuickLessonFormView()
+            }
+            .sheet(item: $newLessonForStudentFrom) { lesson in
+                LessonFormView(defaultStudent: lesson.student, defaultDate: lesson.date.adding(days: 7))
+            }
+            .confirmationDialog("İptal sebebi seç",
+                                isPresented: Binding(
+                                    get: { cancellationTarget != nil },
+                                    set: { if !$0 { cancellationTarget = nil } }
+                                ),
+                                titleVisibility: .visible) {
+                Button(CancellationReason.student.title) { cancelTargetLesson(.student) }
+                Button(CancellationReason.teacher.title) { cancelTargetLesson(.teacher) }
+                Button(CancellationReason.makeup.title) { cancelTargetLesson(.makeup) }
+                Button("Vazgeç", role: .cancel) { cancellationTarget = nil }
+            }
         }
     }
 
@@ -88,7 +126,7 @@ struct DashboardView: View {
         VStack(spacing: 22) {
             Chalkboard {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Hoş geldin Öğretmenim 👋")
+                    Text("Hoş geldin \(teacherDisplayName) 👋")
                         .font(.title2.weight(.bold))
                         .fontDesign(.serif)
                         .foregroundStyle(.white)
@@ -178,10 +216,17 @@ struct DashboardView: View {
     private var greeting: String {
         let hour = Calendar.tr.component(.hour, from: Date())
         switch hour {
-        case 5..<12: return "Günaydın Öğretmenim 👋"
-        case 12..<18: return "İyi dersler Öğretmenim 👋"
-        default: return "İyi akşamlar Öğretmenim 👋"
+        case 5..<12: return "Günaydın \(teacherDisplayName) 👋"
+        case 12..<18: return "İyi dersler \(teacherDisplayName) 👋"
+        default: return "İyi akşamlar \(teacherDisplayName) 👋"
         }
+    }
+
+    private var teacherDisplayName: String {
+        let trimmed = teacherName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Öğretmenim" }
+        let formatted = trimmed.capitalized(with: Locale(identifier: "tr_TR"))
+        return "\(formatted) öğretmenim"
     }
 
     private var todaySummary: String {
@@ -203,12 +248,43 @@ struct DashboardView: View {
                      value: Fmt.hours(weekMinutes),
                      tint: Theme.blue)
             StatCard(icon: "banknote.fill", title: "Bu Ay Kazanç",
-                     value: Fmt.money(monthEarned),
+                     value: Fmt.money(monthCollected),
                      tint: Theme.green)
             StatCard(icon: "exclamationmark.circle.fill", title: "Bekleyen Alacak",
                      value: Fmt.money(pendingTotal),
                      tint: Theme.red)
         }
+    }
+
+    // MARK: - Hızlı ders ekle
+
+    private var quickLessonButton: some View {
+        Button {
+            showQuickLesson = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "bolt.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(Theme.amber))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Hızlı Ders Ekle")
+                        .font(.headline.weight(.bold))
+                        .fontDesign(.serif)
+                        .foregroundStyle(Theme.ink)
+                    Text("Öğrenci, süre ve zamanı seçip hemen planla")
+                        .font(.caption)
+                        .foregroundStyle(Theme.inkSoft)
+                }
+                Spacer()
+                Image(systemName: "plus.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(Theme.board)
+            }
+            .card(14)
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Bugünün dersleri
@@ -250,29 +326,144 @@ struct DashboardView: View {
         ForEach(LessonStatus.allCases, id: \.self) { status in
             if status != lesson.status {
                 Button {
-                    lesson.status = status
-                    try? context.save()
+                    if status == .cancelled {
+                        cancellationTarget = lesson
+                    } else {
+                        lesson.status = status
+                        lesson.cancellationReason = .none
+                        try? context.save()
+                    }
                 } label: {
                     Label(status.title, systemImage: status.icon)
                 }
             }
         }
+        Divider()
+        Button {
+            LessonActions.copyNextWeek(lesson, in: context)
+        } label: {
+            Label("Haftaya Aynı Ders", systemImage: "calendar.badge.plus")
+        }
+        Button {
+            newLessonForStudentFrom = lesson
+        } label: {
+            Label("Aynı Öğrenciye Yeni Ders", systemImage: "person.crop.circle.badge.plus")
+        }
+        Button {
+            LessonActions.copyFourWeeks(lesson, in: context)
+        } label: {
+            Label("4 Hafta Tekrar Oluştur", systemImage: "repeat")
+        }
+    }
+
+    private func cancelTargetLesson(_ reason: CancellationReason) {
+        cancellationTarget?.status = .cancelled
+        cancellationTarget?.cancellationReason = reason
+        try? context.save()
+        cancellationTarget = nil
     }
 
     // MARK: - Yaklaşan dersler
 
     private var upcomingSection: some View {
         VStack(spacing: 10) {
-            SectionHeader(title: "Yaklaşan Dersler", systemImage: "calendar.badge.clock")
-            if upcomingLessons.isEmpty {
+            SectionHeader(title: "En Yakın Planlı Ders", systemImage: "calendar.badge.clock")
+            if upcomingDayGroups.isEmpty {
                 EmptyStateView(icon: "calendar", title: "Planlanmış ders yok")
             } else {
-                ForEach(upcomingLessons) { lesson in
-                    LessonRow(lesson: lesson, showDate: true)
-                        .contextMenu { statusMenu(for: lesson) }
+                ForEach(upcomingDayGroups) { group in
+                    upcomingDayCard(group)
                 }
+
+                NavigationLink {
+                    ScheduleView(initialDate: upcomingDayGroups.first?.date ?? Date())
+                } label: {
+                    HStack {
+                        Image(systemName: "calendar")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Tüm programı gör")
+                            .font(.subheadline.weight(.bold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                    }
+                    .foregroundStyle(Theme.board)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.board.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
             }
         }
+    }
+
+    private func upcomingDayCard(_ group: UpcomingDayGroup) -> some View {
+        NavigationLink {
+            ScheduleView(initialDate: group.date)
+        } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    VStack(spacing: 2) {
+                        Text(upcomingDayLabel(group.date))
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(Theme.board)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Text("\(Calendar.tr.component(.day, from: group.date))")
+                            .font(.title3.weight(.bold))
+                            .fontDesign(.serif)
+                            .foregroundStyle(Theme.ink)
+                    }
+                    .frame(width: 56, height: 54)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.board.opacity(0.1)))
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(upcomingFullDayTitle(group.date))
+                            .font(.subheadline.weight(.bold))
+                            .fontDesign(.serif)
+                            .foregroundStyle(Theme.ink)
+                        Text("\(group.lessons.count) ders • \(Fmt.hours(group.minutes)) • \(Fmt.money(group.expected))")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.inkSoft)
+                    }
+
+                    Spacer()
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Theme.inkSoft.opacity(0.6))
+                }
+
+                VStack(spacing: 7) {
+                    ForEach(Array(group.lessons.enumerated()), id: \.element.persistentModelID) { _, lesson in
+                        HStack(spacing: 8) {
+                            Text(Fmt.time.string(from: lesson.date))
+                                .font(.caption.weight(.bold))
+                                .fontDesign(.serif)
+                                .foregroundStyle(Theme.ink)
+                                .frame(width: 42, alignment: .leading)
+                            Circle()
+                                .fill(lesson.student?.color ?? Theme.inkSoft)
+                                .frame(width: 7, height: 7)
+                            Text(lesson.student?.name ?? "Öğrenci")
+                                .font(.caption)
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                            Spacer()
+                            if let subject = lesson.student?.subject, !subject.isEmpty {
+                                Text(subject)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Theme.inkSoft)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                }
+                .padding(.leading, 2)
+            }
+            .card(14)
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Ödeme bekleyenler
@@ -353,9 +544,27 @@ struct DashboardView: View {
         lessons.filter { $0.date.isToday }
     }
 
-    private var upcomingLessons: [Lesson] {
+    private var upcomingDayGroups: [UpcomingDayGroup] {
         let now = Date()
-        return Array(lessons.filter { $0.status == .planned && $0.date > now && !$0.date.isToday }.prefix(3))
+        let futureLessons = lessons
+            .filter { $0.status == .planned && $0.date > now }
+            .sorted { $0.date < $1.date }
+        guard let nearestDay = futureLessons.first?.date.startOfDay else { return [] }
+        let nextDay = nearestDay.adding(days: 1)
+        let sameDayLessons = futureLessons
+            .filter { $0.date >= nearestDay && $0.date < nextDay }
+            .sorted { $0.date < $1.date }
+        return [UpcomingDayGroup(date: nearestDay, lessons: sameDayLessons)]
+    }
+
+    private func upcomingDayLabel(_ date: Date) -> String {
+        if date.isToday { return "Bugün" }
+        if date.isSameDay(as: Date().adding(days: 1)) { return "Yarın" }
+        return Fmt.weekdayShort.string(from: date)
+    }
+
+    private func upcomingFullDayTitle(_ date: Date) -> String {
+        "\(Fmt.dayMonth.string(from: date)) \(Fmt.weekday.string(from: date))"
     }
 
     private var weekMinutes: Int {
@@ -366,11 +575,11 @@ struct DashboardView: View {
             .reduce(0) { $0 + $1.duration }
     }
 
-    private var monthEarned: Double {
+    private var monthCollected: Double {
         let start = Date().startOfMonth
-        return lessons
-            .filter { $0.status == .completed && $0.date >= start }
-            .reduce(0) { $0 + $1.fee }
+        return payments
+            .filter { $0.date >= start }
+            .reduce(0) { $0 + $1.amount }
     }
 
     private var pendingTotal: Double {

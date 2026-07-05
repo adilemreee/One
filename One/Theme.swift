@@ -230,12 +230,19 @@ struct StatusChip: View {
 
 struct BalanceBadge: View {
     let balance: Double
+    var earned: Double = 0
+    var paid: Double = 0
+    var plannedCount: Int = 0
 
     var body: some View {
         if balance > 0.5 {
             Chip(text: "\(Fmt.money(balance)) borç", tint: Theme.red)
         } else if balance < -0.5 {
             Chip(text: "\(Fmt.money(-balance)) avans", tint: Theme.blue)
+        } else if earned <= 0.5 && paid <= 0.5 && plannedCount > 0 {
+            Chip(text: "\(plannedCount) planlı ders", tint: Theme.amber)
+        } else if earned <= 0.5 && paid <= 0.5 {
+            Chip(text: "Borç yok", tint: Theme.inkSoft)
         } else {
             Chip(text: "Ödendi ✓", tint: Theme.green)
         }
@@ -343,6 +350,9 @@ struct LessonRow: View {
 
     private var subtitle: String {
         let subject = lesson.student?.subject ?? ""
+        if lesson.status == .cancelled && lesson.cancellationReason != .none {
+            return subject.isEmpty ? lesson.cancellationReason.title : "\(subject) • \(lesson.cancellationReason.shortTitle)"
+        }
         if lesson.topic.isEmpty { return subject }
         return subject.isEmpty ? lesson.topic : "\(subject) • \(lesson.topic)"
     }

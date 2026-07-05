@@ -9,9 +9,11 @@ import SwiftUI
 import SwiftData
 
 struct StudentsView: View {
+    @Environment(\.modelContext) private var context
     @Query(sort: \Student.name) private var students: [Student]
     @State private var search = ""
     @State private var showForm = false
+    @State private var showArchive = false
 
     private var filtered: [Student] {
         let active = students.filter { !$0.isArchived }
@@ -43,6 +45,14 @@ struct StudentsView: View {
                             StudentCard(student: student)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                student.isArchived = true
+                                try? context.save()
+                            } label: {
+                                Label("Arşivle", systemImage: "archivebox")
+                            }
+                        }
                     }
                     if filtered.isEmpty {
                         EmptyStateView(icon: "graduationcap",
@@ -58,6 +68,15 @@ struct StudentsView: View {
             .navigationTitle("Öğrenciler")
             .searchable(text: $search, prompt: "Öğrenci, ders veya sınıf ara")
             .toolbar {
+                if students.contains(where: \.isArchived) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            showArchive = true
+                        } label: {
+                            Image(systemName: "archivebox")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showForm = true
@@ -68,6 +87,80 @@ struct StudentsView: View {
             }
             .sheet(isPresented: $showForm) {
                 StudentFormView()
+            }
+            .sheet(isPresented: $showArchive) {
+                ArchivedStudentsView()
+            }
+        }
+    }
+}
+
+// MARK: - Arşivlenmiş öğrenciler
+
+struct ArchivedStudentsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Query(sort: \Student.name) private var students: [Student]
+
+    private var archived: [Student] {
+        students.filter(\.isArchived)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    if archived.isEmpty {
+                        EmptyStateView(icon: "archivebox", title: "Arşiv boş",
+                                       message: "Mezun olan veya ara veren öğrenciler burada görünür.")
+                            .padding(.top, 40)
+                    } else {
+                        ForEach(archived) { student in
+                            HStack(spacing: 12) {
+                                NavigationLink {
+                                    StudentDetailView(student: student)
+                                } label: {
+                                    StudentCard(student: student)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    student.isArchived = false
+                                    try? context.save()
+                                } label: {
+                                    Image(systemName: "arrow.uturn.backward.circle.fill")
+                                        .font(.title2)
+                                        .foregroundStyle(Theme.green)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .contextMenu {
+                                Button {
+                                    student.isArchived = false
+                                    try? context.save()
+                                } label: {
+                                    Label("Aktife Al", systemImage: "arrow.uturn.backward")
+                                }
+                                Button(role: .destructive) {
+                                    context.delete(student)
+                                    try? context.save()
+                                } label: {
+                                    Label("Sil", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
+            }
+            .background(Theme.paper.ignoresSafeArea())
+            .navigationTitle("Arşiv")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Tamam") { dismiss() }
+                }
             }
         }
     }
@@ -93,16 +186,52 @@ struct StudentCard: View {
                     Chip(text: "\(Fmt.money(student.hourlyRate))/sa", tint: Theme.board)
                     Chip(text: "\(student.completedLessons.count) ders", tint: Theme.blue)
                 }
+                lessonTimelineText
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 6) {
-                BalanceBadge(balance: student.balance)
+                BalanceBadge(balance: student.balance,
+                             earned: student.totalEarned,
+                             paid: student.totalPaid,
+                             plannedCount: student.allLessons.filter { $0.status == .planned }.count)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Theme.inkSoft.opacity(0.5))
             }
         }
         .card(14)
+    }
+
+    @ViewBuilder
+    private var lessonTimelineText: some View {
+        if let text = lessonTimeline {
+            Text(text)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Theme.inkSoft)
+                .lineLimit(1)
+        }
+    }
+
+    private var lessonTimeline: String? {
+        let now = Date()
+        let last = student.allLessons
+            .filter { $0.status == .completed && $0.date <= now }
+            .sorted { $0.date > $1.date }
+            .first
+        let next = student.allLessons
+            .filter { $0.status == .planned && $0.date >= now }
+            .sorted { $0.date < $1.date }
+            .first
+
+        var parts: [String] = []
+        if let last {
+            parts.append("Son: \(Fmt.dayMonthShort.string(from: last.date))")
+        }
+        if let next {
+            let day = next.date.isToday ? "Bugün" : (next.date.isSameDay(as: now.adding(days: 1)) ? "Yarın" : Fmt.dayMonthShort.string(from: next.date))
+            parts.append("Sıradaki: \(day) \(Fmt.time.string(from: next.date))")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " • ")
     }
 }
 
@@ -132,9 +261,9 @@ struct StudentFormView: View {
         _name = State(initialValue: student?.name ?? "")
         _subject = State(initialValue: student?.subject ?? "")
         _grade = State(initialValue: student?.grade ?? "")
-        _phone = State(initialValue: student?.phone ?? "")
+        _phone = State(initialValue: TurkishPhoneFormat.format(student?.phone ?? ""))
         _parentName = State(initialValue: student?.parentName ?? "")
-        _parentPhone = State(initialValue: student?.parentPhone ?? "")
+        _parentPhone = State(initialValue: TurkishPhoneFormat.format(student?.parentPhone ?? ""))
         _hourlyRate = State(initialValue: student?.hourlyRate ?? 0)
         _startDate = State(initialValue: student?.startDate ?? Date())
         _colorIndex = State(initialValue: student?.colorIndex ?? Int.random(in: 0..<Theme.palette.count))
@@ -178,11 +307,17 @@ struct StudentFormView: View {
                 }
 
                 Section("İletişim") {
-                    TextField("Öğrenci telefonu", text: $phone)
+                    TextField("05XX XXX XX XX", text: $phone)
                         .keyboardType(.phonePad)
+                        .onChange(of: phone) {
+                            phone = TurkishPhoneFormat.format(phone)
+                        }
                     TextField("Veli adı", text: $parentName)
-                    TextField("Veli telefonu", text: $parentPhone)
+                    TextField("05XX XXX XX XX", text: $parentPhone)
                         .keyboardType(.phonePad)
+                        .onChange(of: parentPhone) {
+                            parentPhone = TurkishPhoneFormat.format(parentPhone)
+                        }
                 }
 
                 Section("Diğer") {

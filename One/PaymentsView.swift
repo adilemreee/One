@@ -15,6 +15,7 @@ struct PaymentsView: View {
 
     @State private var showForm = false
     @State private var payingStudent: Student?
+    @State private var reminderStudent: Student?
 
     private var monthCollected: Double {
         let start = Date().startOfMonth
@@ -66,6 +67,9 @@ struct PaymentsView: View {
             .sheet(item: $payingStudent) { student in
                 PaymentFormView(student: student)
             }
+            .sheet(item: $reminderStudent) { student in
+                PaymentReminderSheet(student: student)
+            }
         }
     }
 
@@ -86,7 +90,7 @@ struct PaymentsView: View {
                             Text(student.name)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Theme.ink)
-                            Text("\(Fmt.money(student.totalEarned)) hak edildi • \(Fmt.money(student.totalPaid)) ödendi")
+                            Text("\(Fmt.money(student.totalEarned)) ders tutarı • \(Fmt.money(student.totalPaid)) ödendi")
                                 .font(.caption)
                                 .foregroundStyle(Theme.inkSoft)
                         }
@@ -96,14 +100,25 @@ struct PaymentsView: View {
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(student.balance > 0 ? Theme.red : Theme.blue)
                             if student.balance > 0 {
-                                Button("Ödeme Al") {
-                                    payingStudent = student
+                                HStack(spacing: 6) {
+                                    Button("Hatırlat") {
+                                        reminderStudent = student
+                                    }
+                                    .font(.caption.weight(.bold))
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.mini)
+                                    .tint(Theme.red)
+
+                                    Button("Ödeme Al") {
+                                        payingStudent = student
+                                    }
+                                    .font(.caption.weight(.bold))
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.mini)
+                                    .tint(Theme.green)
                                 }
-                                .font(.caption.weight(.bold))
-                                .buttonStyle(.bordered)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.mini)
-                                .tint(Theme.green)
                             } else {
                                 Chip(text: "Avans", tint: Theme.blue)
                             }
@@ -176,10 +191,8 @@ struct PaymentFormView: View {
 
                     if let s = selectedStudent {
                         LabeledContent("Güncel bakiye") {
-                            Text(s.balance > 0.5 ? "\(Fmt.money(s.balance)) borç"
-                                 : s.balance < -0.5 ? "\(Fmt.money(-s.balance)) avans"
-                                 : "Ödendi")
-                                .foregroundStyle(s.balance > 0.5 ? Theme.red : Theme.green)
+                            Text(currentBalanceText(for: s))
+                                .foregroundStyle(currentBalanceTint(for: s))
                                 .fontWeight(.semibold)
                         }
                     }
@@ -240,5 +253,25 @@ struct PaymentFormView: View {
         payment.student = student
         try? context.save()
         dismiss()
+    }
+
+    private func currentBalanceText(for student: Student) -> String {
+        if student.balance > 0.5 {
+            return "\(Fmt.money(student.balance)) borç"
+        }
+        if student.balance < -0.5 {
+            return "\(Fmt.money(-student.balance)) avans"
+        }
+        if student.totalEarned <= 0.5 && student.totalPaid <= 0.5 {
+            return "Borç yok"
+        }
+        return "Ödendi"
+    }
+
+    private func currentBalanceTint(for student: Student) -> Color {
+        if student.balance > 0.5 { return Theme.red }
+        if student.balance < -0.5 { return Theme.blue }
+        if student.totalEarned <= 0.5 && student.totalPaid <= 0.5 { return Theme.inkSoft }
+        return Theme.green
     }
 }

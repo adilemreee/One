@@ -62,8 +62,8 @@ struct ReportsView: View {
                      value: "\(completedLessons.count)", tint: Theme.green)
             StatCard(icon: "clock.fill", title: "Toplam Süre",
                      value: Fmt.hours(totalMinutes), tint: Theme.amber)
-            StatCard(icon: "banknote.fill", title: "Toplam Kazanç",
-                     value: Fmt.money(totalEarned), tint: Theme.board)
+            StatCard(icon: "banknote.fill", title: "Toplam Tahsilat",
+                     value: Fmt.money(totalCollected), tint: Theme.board)
         }
         .padding(.top, 8)
     }
@@ -78,8 +78,8 @@ struct ReportsView: View {
                     x: .value("Ay", stat.label),
                     y: .value("Tutar", stat.earned)
                 )
-                .position(by: .value("Tür", "Hak edilen"))
-                .foregroundStyle(by: .value("Tür", "Hak edilen"))
+                .position(by: .value("Tür", "Ders tutarı"))
+                .foregroundStyle(by: .value("Tür", "Ders tutarı"))
                 .cornerRadius(4)
 
                 BarMark(
@@ -91,7 +91,7 @@ struct ReportsView: View {
                 .cornerRadius(4)
             }
             .chartForegroundStyleScale([
-                "Hak edilen": Theme.blue,
+                "Ders tutarı": Theme.blue,
                 "Tahsil edilen": Theme.green
             ])
             .chartLegend(position: .bottom, spacing: 10)
