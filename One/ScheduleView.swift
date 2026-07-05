@@ -94,6 +94,7 @@ struct ScheduleView: View {
             .sheet(isPresented: $showRecurring) {
                 RecurringLessonsView()
             }
+
             .sheet(isPresented: $showMonthCalendar) {
                 MonthCalendarView(selectedDate: $selectedDate, lessons: lessons)
                     .presentationDetents([.large])
@@ -379,11 +380,18 @@ struct MonthCalendarView: View {
     let lessons: [Lesson]
 
     @State private var visibleMonth: Date
+    @State private var showAddForm = false
 
     init(selectedDate: Binding<Date>, lessons: [Lesson]) {
         _selectedDate = selectedDate
         self.lessons = lessons
         _visibleMonth = State(initialValue: selectedDate.wrappedValue.startOfMonth)
+    }
+
+    /// İptal dahil ayın tüm dersleri
+    private var monthLessons: [Lesson] {
+        let next = visibleMonth.adding(months: 1)
+        return lessons.filter { $0.date >= visibleMonth && $0.date < next }
     }
 
     private var monthDays: [Date] {
@@ -404,6 +412,7 @@ struct MonthCalendarView: View {
             ScrollView {
                 VStack(spacing: 18) {
                     monthHeader
+                    statusBar
                     weekdayHeader
                     calendarGrid
                     selectedDaySection
@@ -419,6 +428,63 @@ struct MonthCalendarView: View {
                     Button("Güne Git") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showAddForm) {
+                LessonFormView(defaultDate: selectedDate)
+            }
+        }
+    }
+
+    // MARK: - Durum dağılımı
+
+    @ViewBuilder
+    private var statusBar: some View {
+        let all = monthLessons
+        if !all.isEmpty {
+            let completed = all.filter { $0.status == .completed }.count
+            let planned = all.filter { $0.status == .planned }.count
+            let cancelled = all.filter { $0.status == .cancelled }.count
+            let total = CGFloat(all.count)
+            VStack(alignment: .leading, spacing: 6) {
+                GeometryReader { geo in
+                    HStack(spacing: 0) {
+                        Rectangle()
+                            .fill(Theme.green)
+                            .frame(width: geo.size.width * CGFloat(completed) / total)
+                        Rectangle()
+                            .fill(Theme.blue)
+                            .frame(width: geo.size.width * CGFloat(planned) / total)
+                        Rectangle()
+                            .fill(Theme.red)
+                            .frame(width: geo.size.width * CGFloat(cancelled) / total)
+                    }
+                    .clipShape(Capsule())
+                }
+                .frame(height: 6)
+                HStack(spacing: 12) {
+                    if completed > 0 {
+                        statusLegend(color: Theme.green, text: "\(completed) işlendi")
+                    }
+                    if planned > 0 {
+                        statusLegend(color: Theme.blue, text: "\(planned) planlı")
+                    }
+                    if cancelled > 0 {
+                        statusLegend(color: Theme.red, text: "\(cancelled) iptal")
+                    }
+                    Spacer()
+                }
+            }
+            .padding(.top, -8)
+        }
+    }
+
+    private func statusLegend(color: Color, text: String) -> some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(color)
+                .frame(width: 8, height: 8)
+            Text(text)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Theme.inkSoft)
         }
     }
 
@@ -485,36 +551,47 @@ struct MonthCalendarView: View {
     private func monthDayCell(_ day: Date) -> some View {
         let isSelected = day.isSameDay(as: selectedDate)
         let isCurrentMonth = day.startOfMonth == visibleMonth
-        let dayLessons = lessons.filter { $0.date.isSameDay(as: day) && $0.status != .cancelled }
+        let count = lessons.filter { $0.date.isSameDay(as: day) && $0.status != .cancelled }.count
+
+        // Yoğunluğa göre ısı haritası tonu
+        let fill: Color = {
+            if isSelected { return Theme.board }
+            guard isCurrentMonth else { return Color.white.opacity(0.48) }
+            switch count {
+            case 0: return .white
+            case 1: return Theme.board.opacity(0.10)
+            case 2: return Theme.board.opacity(0.22)
+            default: return Theme.board.opacity(0.36)
+            }
+        }()
+
+        let numberColor: Color = {
+            if isSelected { return .white }
+            if !isCurrentMonth { return Theme.inkSoft.opacity(0.45) }
+            return count >= 2 ? Theme.boardDark : Theme.ink
+        }()
+
         return Button {
             withAnimation(.snappy) { selectedDate = day }
         } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: 3) {
                 Text("\(Calendar.tr.component(.day, from: day))")
                     .font(.subheadline.weight(.bold))
                     .fontDesign(.serif)
-                    .foregroundStyle(isSelected ? .white : (isCurrentMonth ? Theme.ink : Theme.inkSoft.opacity(0.45)))
-                HStack(spacing: 2) {
-                    ForEach(Array(dayLessons.prefix(3).enumerated()), id: \.offset) { _, lesson in
-                        Circle()
-                            .fill(isSelected ? .white : (lesson.student?.color ?? Theme.board))
-                            .frame(width: 4, height: 4)
-                    }
-                }
-                .frame(height: 5)
-                if dayLessons.count > 3 {
-                    Text("+\(dayLessons.count - 3)")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(isSelected ? .white.opacity(0.85) : Theme.inkSoft)
-                        .frame(height: 8)
+                    .foregroundStyle(numberColor)
+                if isCurrentMonth && count > 0 {
+                    Text("\(count) ders")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(isSelected ? .white.opacity(0.85) : Theme.boardDark.opacity(0.8))
+                        .frame(height: 10)
                 } else {
-                    Color.clear.frame(height: 8)
+                    Color.clear.frame(height: 10)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 54)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? Theme.board : Color.white.opacity(isCurrentMonth ? 1 : 0.48))
+                    .fill(fill)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -532,6 +609,21 @@ struct MonthCalendarView: View {
                 if selectedDate.isToday {
                     Chip(text: "Bugün", tint: Theme.amber, filled: true)
                 }
+                Button {
+                    showAddForm = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus")
+                            .font(.caption2.weight(.bold))
+                        Text("Ders ekle")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(Theme.board)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Theme.board.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
             }
             if selectedDayLessons.isEmpty {
                 EmptyStateView(icon: "moon.zzz", title: "Bu gün ders yok")
@@ -544,12 +636,11 @@ struct MonthCalendarView: View {
     }
 
     private var monthSummary: String {
-        let next = visibleMonth.adding(months: 1)
-        let monthLessons = lessons.filter {
-            $0.date >= visibleMonth && $0.date < next && $0.status != .cancelled
-        }
-        let minutes = monthLessons.reduce(0) { $0 + $1.duration }
-        return "\(monthLessons.count) ders • \(Fmt.hours(minutes))"
+        let active = monthLessons.filter { $0.status != .cancelled }
+        let minutes = active.reduce(0) { $0 + $1.duration }
+        let expected = active.reduce(0.0) { $0 + $1.fee }
+        guard !active.isEmpty else { return "Bu ay ders yok" }
+        return "\(active.count) ders • \(Fmt.hours(minutes)) • \(Fmt.money(expected))"
     }
 }
 
