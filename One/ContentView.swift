@@ -31,9 +31,10 @@ struct ContentView: View {
         .tint(Theme.board)
         .environment(\.locale, Locale(identifier: "tr_TR"))
         .task {
+            RecurringLessons.topUp(context: context)
             await AppNotifications.requestPermissionIfNeeded()
             await AppNotifications.resync(context: context)
-            
+
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { _ in
             scheduleResync()
@@ -54,5 +55,5 @@ struct ContentView: View {
 
 #Preview {
     ContentView()
-        .modelContainer(for: [Student.self, Lesson.self, Payment.self, Homework.self, TopicProgress.self], inMemory: true)
+        .modelContainer(for: [Student.self, Lesson.self, Payment.self, Homework.self, TopicProgress.self, RecurringLessonTemplate.self], inMemory: true)
 }

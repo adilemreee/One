@@ -16,6 +16,7 @@ struct ScheduleView: View {
     @State private var showForm = false
     @State private var editingLesson: Lesson?
     @State private var showMonthCalendar = false
+    @State private var showRecurring = false
 
     init(initialDate: Date = Date()) {
         _selectedDate = State(initialValue: initialDate)
@@ -71,6 +72,13 @@ struct ScheduleView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        showRecurring = true
+                    } label: {
+                        Image(systemName: "repeat")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
                         showForm = true
                     } label: {
                         Image(systemName: "plus")
@@ -82,6 +90,9 @@ struct ScheduleView: View {
             }
             .sheet(item: $editingLesson) { lesson in
                 LessonFormView(lesson: lesson)
+            }
+            .sheet(isPresented: $showRecurring) {
+                RecurringLessonsView()
             }
             .sheet(isPresented: $showMonthCalendar) {
                 MonthCalendarView(selectedDate: $selectedDate, lessons: lessons)
@@ -254,6 +265,11 @@ struct ScheduleLessonCard: View {
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Theme.ink)
                 HStack(spacing: 6) {
+                    if lesson.sourceTemplate != nil {
+                        Image(systemName: "repeat")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Theme.inkSoft)
+                    }
                     if let subject = lesson.student?.subject, !subject.isEmpty {
                         Chip(text: subject, tint: lesson.student?.color ?? Theme.inkSoft)
                     }

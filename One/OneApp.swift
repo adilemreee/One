@@ -11,7 +11,7 @@ struct OneApp: App {
     let container: ModelContainer
 
     init() {
-        let schema = Schema([Student.self, Lesson.self, Payment.self, Homework.self, TopicProgress.self])
+        let schema = Schema([Student.self, Lesson.self, Payment.self, Homework.self, TopicProgress.self, RecurringLessonTemplate.self])
         do {
             // Veriler iCloud'a (CloudKit) senkronize edilir
             let cloudConfig = ModelConfiguration(schema: schema, cloudKitDatabase: .automatic)

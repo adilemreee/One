@@ -17,6 +17,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "F90FE0DB2FFAA212006F4AD5"
                BuildableName = "One.app"
+               BlueprintName = "One"
                ReferencedContainer = "container:One.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -46,6 +47,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "F90FE0DB2FFAA212006F4AD5"
             BuildableName = "One.app"
+            BlueprintName = "One"
             ReferencedContainer = "container:One.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -62,6 +64,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "F90FE0DB2FFAA212006F4AD5"
             BuildableName = "One.app"
+            BlueprintName = "One"
             ReferencedContainer = "container:One.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

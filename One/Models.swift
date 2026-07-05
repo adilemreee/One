@@ -126,6 +126,8 @@ final class Student {
     var homeworks: [Homework]? = []
     @Relationship(deleteRule: .cascade, inverse: \TopicProgress.student)
     var topicProgress: [TopicProgress]? = []
+    @Relationship(deleteRule: .cascade, inverse: \RecurringLessonTemplate.student)
+    var recurringTemplates: [RecurringLessonTemplate]? = []
 
     init(name: String,
          subject: String = "",
@@ -165,6 +167,7 @@ final class Student {
     var allPayments: [Payment] { payments ?? [] }
     var allHomeworks: [Homework] { homeworks ?? [] }
     var allTopicProgress: [TopicProgress] { topicProgress ?? [] }
+    var allRecurringTemplates: [RecurringLessonTemplate] { recurringTemplates ?? [] }
 
     var completedLessons: [Lesson] {
         allLessons.filter { $0.status == .completed }
@@ -204,6 +207,8 @@ final class Lesson {
     /// Saatlik ücret yerine derse özel sabit ücret
     var feeOverride: Double? = nil
     var student: Student? = nil
+    /// Ders bir tekrar şablonundan üretildiyse kaynağı
+    var sourceTemplate: RecurringLessonTemplate? = nil
 
     init(student: Student? = nil,
          date: Date,
@@ -307,6 +312,62 @@ final class Homework {
     /// Teslim tarihi geçti ve hâlâ yapılmadı
     var isLate: Bool {
         !isDone && dueDate < Date().startOfDay
+    }
+}
+
+// MARK: - Tekrarlayan ders şablonu
+
+@Model
+final class RecurringLessonTemplate {
+    /// Calendar.weekday değeri (1 = Pazar ... 7 = Cumartesi)
+    var weekday: Int = 3
+    var hour: Int = 17
+    var minute: Int = 0
+    /// Dakika cinsinden süre
+    var duration: Int = 60
+    /// Saatlik ücret yerine derse özel sabit ücret
+    var feeOverride: Double? = nil
+    /// Duraklatılan şablon yeni ders üretmez
+    var isPaused: Bool = false
+    var createdAt: Date = Date()
+    /// Bu tarihe kadar dersler üretildi; ileri tarihli üretim buradan devam eder
+    var generatedUntil: Date? = nil
+    var student: Student? = nil
+
+    @Relationship(deleteRule: .nullify, inverse: \Lesson.sourceTemplate)
+    var generatedLessons: [Lesson]? = []
+
+    init(student: Student? = nil,
+         weekday: Int = 3,
+         hour: Int = 17,
+         minute: Int = 0,
+         duration: Int = 60,
+         feeOverride: Double? = nil,
+         isPaused: Bool = false) {
+        self.student = student
+        self.weekday = weekday
+        self.hour = hour
+        self.minute = minute
+        self.duration = duration
+        self.feeOverride = feeOverride
+        self.isPaused = isPaused
+    }
+
+    var allGeneratedLessons: [Lesson] { generatedLessons ?? [] }
+
+    /// UI'daki hafta sırası (Pazartesi başlangıçlı) → Calendar.weekday değerleri
+    static let weekdayOrder: [Int] = [2, 3, 4, 5, 6, 7, 1]
+
+    static func weekdayName(_ weekday: Int) -> String {
+        let names = [1: "Pazar", 2: "Pazartesi", 3: "Salı", 4: "Çarşamba",
+                     5: "Perşembe", 6: "Cuma", 7: "Cumartesi"]
+        return names[weekday] ?? "—"
+    }
+
+    var weekdayName: String { Self.weekdayName(weekday) }
+
+    var timeText: String {
+        String(format: "%02d:%02d", hour, minute)
     }
 }
 
