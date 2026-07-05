@@ -1,0 +1,259 @@
+//
+//  Models.swift
+//  One — Ders Defteri
+//
+//  SwiftData modelleri: Öğrenci, Ders, Ödeme, Ödev.
+//
+
+import Foundation
+import SwiftData
+import SwiftUI
+
+// MARK: - Ders durumu
+
+enum LessonStatus: String, CaseIterable, Codable {
+    case planned
+    case completed
+    case cancelled
+
+    var title: String {
+        switch self {
+        case .planned: return "Planlandı"
+        case .completed: return "İşlendi"
+        case .cancelled: return "İptal"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .planned: return "clock"
+        case .completed: return "checkmark.circle.fill"
+        case .cancelled: return "xmark.circle"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .planned: return Theme.blue
+        case .completed: return Theme.green
+        case .cancelled: return Theme.red
+        }
+    }
+}
+
+// MARK: - Ödeme yöntemi
+
+enum PaymentMethod: String, CaseIterable, Codable {
+    case cash
+    case transfer
+    case other
+
+    var title: String {
+        switch self {
+        case .cash: return "Nakit"
+        case .transfer: return "Havale/EFT"
+        case .other: return "Diğer"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .cash: return "banknote"
+        case .transfer: return "arrow.left.arrow.right"
+        case .other: return "creditcard"
+        }
+    }
+}
+
+// MARK: - Öğrenci
+
+@Model
+final class Student {
+    var name: String = ""
+    var subject: String = ""
+    var grade: String = ""
+    var phone: String = ""
+    var parentName: String = ""
+    var parentPhone: String = ""
+    var hourlyRate: Double = 0
+    var startDate: Date = Date()
+    var colorIndex: Int = 0
+    var notes: String = ""
+    var isArchived: Bool = false
+
+    // CloudKit senkronizasyonu için ilişkiler opsiyonel tutulur
+    @Relationship(deleteRule: .cascade, inverse: \Lesson.student)
+    var lessons: [Lesson]? = []
+    @Relationship(deleteRule: .cascade, inverse: \Payment.student)
+    var payments: [Payment]? = []
+    @Relationship(deleteRule: .cascade, inverse: \Homework.student)
+    var homeworks: [Homework]? = []
+
+    init(name: String,
+         subject: String = "",
+         grade: String = "",
+         phone: String = "",
+         parentName: String = "",
+         parentPhone: String = "",
+         hourlyRate: Double = 0,
+         startDate: Date = Date(),
+         colorIndex: Int = 0,
+         notes: String = "") {
+        self.name = name
+        self.subject = subject
+        self.grade = grade
+        self.phone = phone
+        self.parentName = parentName
+        self.parentPhone = parentPhone
+        self.hourlyRate = hourlyRate
+        self.startDate = startDate
+        self.colorIndex = colorIndex
+        self.notes = notes
+    }
+
+    var initials: String {
+        name.split(separator: " ").prefix(2)
+            .compactMap { $0.first }
+            .map(String.init)
+            .joined()
+            .uppercased()
+    }
+
+    var color: Color {
+        Theme.palette[abs(colorIndex) % Theme.palette.count]
+    }
+
+    var allLessons: [Lesson] { lessons ?? [] }
+    var allPayments: [Payment] { payments ?? [] }
+    var allHomeworks: [Homework] { homeworks ?? [] }
+
+    var completedLessons: [Lesson] {
+        allLessons.filter { $0.status == .completed }
+    }
+
+    /// Toplam işlenen ders süresi (dakika)
+    var totalMinutes: Int {
+        completedLessons.reduce(0) { $0 + $1.duration }
+    }
+
+    /// İşlenen derslerden hak edilen toplam ücret
+    var totalEarned: Double {
+        completedLessons.reduce(0) { $0 + $1.fee }
+    }
+
+    var totalPaid: Double {
+        allPayments.reduce(0) { $0 + $1.amount }
+    }
+
+    /// Pozitif = öğrencinin borcu var, negatif = avans ödemiş
+    var balance: Double {
+        totalEarned - totalPaid
+    }
+}
+
+// MARK: - Ders
+
+@Model
+final class Lesson {
+    var date: Date = Date()
+    /// Dakika cinsinden süre
+    var duration: Int = 60
+    var statusRaw: String = LessonStatus.planned.rawValue
+    var topic: String = ""
+    var note: String = ""
+    /// Saatlik ücret yerine derse özel sabit ücret
+    var feeOverride: Double? = nil
+    var student: Student? = nil
+
+    init(student: Student? = nil,
+         date: Date,
+         duration: Int = 60,
+         status: LessonStatus = .planned,
+         topic: String = "",
+         note: String = "",
+         feeOverride: Double? = nil) {
+        self.student = student
+        self.date = date
+        self.duration = duration
+        self.statusRaw = status.rawValue
+        self.topic = topic
+        self.note = note
+        self.feeOverride = feeOverride
+    }
+
+    var status: LessonStatus {
+        get { LessonStatus(rawValue: statusRaw) ?? .planned }
+        set { statusRaw = newValue.rawValue }
+    }
+
+    var endDate: Date {
+        date.addingTimeInterval(Double(duration) * 60)
+    }
+
+    var fee: Double {
+        if let feeOverride { return feeOverride }
+        return Double(duration) / 60.0 * (student?.hourlyRate ?? 0)
+    }
+}
+
+// MARK: - Ödeme
+
+@Model
+final class Payment {
+    var date: Date = Date()
+    var amount: Double = 0
+    var methodRaw: String = PaymentMethod.cash.rawValue
+    var note: String = ""
+    var student: Student? = nil
+
+    init(student: Student? = nil,
+         date: Date = Date(),
+         amount: Double,
+         method: PaymentMethod = .cash,
+         note: String = "") {
+        self.student = student
+        self.date = date
+        self.amount = amount
+        self.methodRaw = method.rawValue
+        self.note = note
+    }
+
+    var method: PaymentMethod {
+        get { PaymentMethod(rawValue: methodRaw) ?? .other }
+        set { methodRaw = newValue.rawValue }
+    }
+}
+
+// MARK: - Ödev
+
+@Model
+final class Homework {
+    var title: String = ""
+    var detail: String = ""
+    var assignedDate: Date = Date()
+    var dueDate: Date = Date()
+    var isDone: Bool = false
+    var doneDate: Date? = nil
+    var student: Student? = nil
+
+    init(student: Student? = nil,
+         title: String,
+         detail: String = "",
+         assignedDate: Date = Date(),
+         dueDate: Date,
+         isDone: Bool = false,
+         doneDate: Date? = nil) {
+        self.student = student
+        self.title = title
+        self.detail = detail
+        self.assignedDate = assignedDate
+        self.dueDate = dueDate
+        self.isDone = isDone
+        self.doneDate = doneDate
+    }
+
+    /// Teslim tarihi geçti ve hâlâ yapılmadı
+    var isLate: Bool {
+        !isDone && dueDate < Date().startOfDay
+    }
+}
